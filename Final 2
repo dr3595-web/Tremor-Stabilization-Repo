@@ -1,0 +1,94 @@
+#include <Arduino_LSM6DS3.h>
+#include <math.h>
+
+float minOscillationSpeed = 15.0;
+int requiredFlips = 4;
+int flipWindowMs = 300;
+
+unsigned long motorSustainMs = 1500;
+
+float lastGyroZ = 0;
+int flipCount = 0;
+unsigned long firstFlipTime = 0;
+bool tremorDetected = false;
+unsigned long lastTremorTime = 0;
+
+const int motor1Pin = 3;
+const int motor2Pin = 4;
+const int pwmPin    = 5;
+
+void setup() {
+  Serial.begin(115200);
+  while (!Serial);
+
+  if (!IMU.begin()) {
+    Serial.println("Failed to initialize IMU!");
+    while (1);
+  }
+
+  pinMode(motor1Pin, OUTPUT);
+  pinMode(motor2Pin, OUTPUT);
+  pinMode(pwmPin, OUTPUT);
+
+  digitalWrite(pwmPin, LOW);
+  digitalWrite(motor1Pin, LOW);
+  digitalWrite(motor2Pin, LOW);
+}
+
+void loop() {
+  float gx, gy, gz;
+
+  if (IMU.gyroscopeAvailable()) {
+    IMU.readGyroscope(gx, gy, gz);
+
+    gz *= 180.0 / PI;
+
+    unsigned long now = millis();
+
+    if (abs(gz) > minOscillationSpeed) {
+
+      if ((gz > 0 && lastGyroZ < 0) || (gz < 0 && lastGyroZ > 0)) {
+        if (flipCount == 0) firstFlipTime = now;
+        flipCount++;
+      }
+
+      if (flipCount >= requiredFlips && (now - firstFlipTime) <= flipWindowMs) {
+        tremorDetected = true;
+      }
+
+      if ((now - firstFlipTime) > flipWindowMs) {
+        flipCount = 0;
+        tremorDetected = false;
+      }
+
+    } else {
+      flipCount = 0;
+      tremorDetected = false;
+    }
+
+    lastGyroZ = gz;
+
+    if (tremorDetected) lastTremorTime = now;
+
+    bool motorOn = tremorDetected || ((now - lastTremorTime) < motorSustainMs);
+
+    if (motorOn) {
+      digitalWrite(pwmPin, HIGH);
+      digitalWrite(motor1Pin, LOW);
+      digitalWrite(motor2Pin, HIGH);
+    } else {
+      digitalWrite(pwmPin, LOW);
+      digitalWrite(motor1Pin, LOW);
+      digitalWrite(motor2Pin, LOW);
+    }
+
+    Serial.print("gz: ");
+    Serial.print(gz);
+    Serial.print(" | flips: ");
+    Serial.print(flipCount);
+    Serial.print(" | tremor: ");
+    Serial.println(tremorDetected ? "YES" : "NO");
+  }
+
+  delay(5);
+}
